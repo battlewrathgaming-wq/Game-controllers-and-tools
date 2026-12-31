@@ -1,5 +1,7 @@
 # iPega controller routing on Windows
 
+[Architecture and desktop handoff](ARCHITECTURE.md) explains how the components fit together and how to verify a second PC.
+
 ## Requirements
 
 - A 64-bit Windows 10 or 11 PC with Bluetooth and the .NET Framework 4.x compiler supplied with Windows.

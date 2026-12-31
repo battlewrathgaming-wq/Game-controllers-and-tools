@@ -3,6 +3,7 @@
 This portable viewer checks controller input before assigning controls in games. Use a 64-bit Windows 10 or 11 PC with Bluetooth and the Windows .NET Framework 4.x compiler. Tested on Windows 10. No separate SDK or administrator access is required for the local build.
 
 See [Setup and dependencies](SETUP.md) for ViGEmBus, the x64 client DLL, and optional HidHide configuration.
+See [Architecture and desktop handoff](ARCHITECTURE.md) for the input and output paths and the verification sequence on a second PC.
 
 ## Output modes
 
