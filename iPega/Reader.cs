@@ -74,45 +74,59 @@ namespace Ipega {
         readonly Device input=new Device();
         readonly Extras extras=new Extras();
         readonly Timer poll=new Timer{Interval=16};
+        Router router;
+        ComboBox outputMode;
+        Label routingStatus;
         readonly Stopwatch watch=Stopwatch.StartNew();
         readonly Dictionary<int,Font> fonts=new Dictionary<int,Font>();
         readonly Rectangle clear=new Rectangle(870,719,139,48);
         State data=new State();
         bool hot,connected;
-        long nextScan;
         float zoom=1;
         int ms;
         bool released;
         static Color C(int rgb){return Color.FromArgb(unchecked((int)0xff000000)|rgb);}
         static readonly Color bg=C(0x0b1019),panel=C(0x141e2c),bed=C(0x0c1420),edge=C(0x2a394d),white=C(0xeff4fe),
             soft=C(0xacbbd0),faint=C(0x8398b5),mint=C(0x61e7cb),lilac=C(0xbaa4ff),sky=C(0x83bdff),gold=C(0xffc188);
-        public Reader(bool fixture){
+        public Reader(bool fixture, bool xboxOnStart=false){
             Text="Pad Reader   /   iPega PG-SW023";BackColor=bg;DoubleBuffered=true;
             AutoScaleMode=AutoScaleMode.None;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
             StartPosition=FormStartPosition.CenterScreen;
             if(!fixture){
                 var area=Screen.PrimaryScreen.WorkingArea;
-                using(var g=CreateGraphics())zoom=Math.Min(g.DpiX/96f,Math.Min((area.Width-40)/(float)W,(area.Height-76)/(float)H));
+                using(var g=CreateGraphics())zoom=Math.Min(g.DpiX/96f,Math.Min((area.Width-40)/(float)W,(area.Height-112)/(float)H));
             }
             ClientSize=new Size((int)Math.Ceiling(W*zoom),(int)Math.Ceiling(H*zoom));
             if(!fixture){
+                router = new Router();
+                var footer = new Panel { Height = 36, Dock = DockStyle.Bottom, BackColor = panel };
+                ClientSize = new Size(ClientSize.Width, ClientSize.Height + footer.Height);
+                outputMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 10, Top = 7, Width = 225,
+                    AccessibleName = "Controller output mode" };
+                outputMode.Items.AddRange(new object[] { "Monitor only", "Xbox passthrough", "Left stick WASD + right stick mouse" });
+                routingStatus = new Label { Left = 248, Top = 10, Width = ClientSize.Width - 255, ForeColor = white, AutoEllipsis = true };
+                footer.Controls.Add(outputMode);
+                footer.Controls.Add(routingStatus);
+                Controls.Add(footer);
+                outputMode.SelectedIndexChanged += delegate { router.SetMode((OutputMode)outputMode.SelectedIndex); };
+                outputMode.SelectedIndex = xboxOnStart ? 1 : 0;
                 poll.Tick+=delegate{Sample();};extras.Listen(Handle);Sample();poll.Start();
             }
         }
         protected override void Dispose(bool disposing){
-            if(disposing && !released){released=true;extras.Dispose();poll.Dispose();foreach(var f in fonts.Values)f.Dispose();fonts.Clear();}
+            if(disposing && !released){released=true;poll.Dispose();if(router!=null)router.Dispose();extras.Dispose();foreach(var f in fonts.Values)f.Dispose();fonts.Clear();}
             base.Dispose(disposing);
         }
         void Sample(){
             long wall=watch.ElapsedMilliseconds;
             ms=(int)(wall%1800000000);
-            if(wall>=nextScan){
-                int slot=input.Find();
-                if(slot!=input.Slot){data=new State();input.Slot=slot;Invalidate();}
-                nextScan=wall+(slot<0?1000:2000);
-            }
             Reading reading;
-            bool up=input.Read(out reading);
+            double intervalMs, worstMs;
+            string fault;
+            input.Slot = router.Snapshot(out reading, out intervalMs, out worstMs, out fault);
+            bool up=input.Slot>=0;
+            routingStatus.Text = fault ?? (up ? String.Format("Input polling {0:F1} ms average · {1:F1} ms peak", intervalMs, worstMs)
+                : "Waiting for iPega Bluetooth");
             int interval=!up?500:WindowState==FormWindowState.Minimized?250:16;
             if(poll.Interval!=interval)poll.Interval=interval;
             if(up!=connected){connected=up;if(!up)extras.Reset();data=new State();Invalidate();}
@@ -207,7 +221,7 @@ namespace Ipega {
         }
         protected override void WndProc(ref Message m){
             if(!released && extras!=null){
-                if(m.Msg==0xfe){extras.Reset();nextScan=0;Invalidate();}
+                if(m.Msg==0xfe){extras.Reset();Invalidate();}
                 else if(m.Msg==0xff && extras.Receive(m.LParam) && WindowState!=FormWindowState.Minimized)Invalidate();
             }
             base.WndProc(ref m);
@@ -302,6 +316,18 @@ namespace Ipega {
         static void Check(bool flag){if(!flag)throw new InvalidOperationException();}
         static void Tests(){
             Check(Marshal.SizeOf(typeof(Reading))==52);
+            Check(Marshal.SizeOf(typeof(XboxReport))==12);
+            var routed = Reading.Neutral();
+            var neutral = XboxReport.FromReading(routed);
+            Check(neutral.Buttons==0 && neutral.LeftX==0 && neutral.RightY==0 && DesktopOutput.Wasd(routed,0)==0);
+            routed.x=0; routed.y=0; routed.z=65535; routed.r=65535;
+            routed.buttons=1u | (1u<<9); routed.pov=4500;
+            var xboxReport = XboxReport.FromReading(routed);
+            Check(xboxReport.Buttons==0x1009 && xboxReport.RightTrigger==255 && xboxReport.LeftTrigger==0);
+            Check(xboxReport.LeftX==-32768 && xboxReport.LeftY==32767 && xboxReport.RightX==32767 && xboxReport.RightY==-32767);
+            Check(DesktopOutput.Wasd(routed,0)==3);
+            routed.x=32767; routed.y=19000;
+            Check(DesktopOutput.Wasd(routed,0)==0 && DesktopOutput.Wasd(routed,1)==1 && DesktopOutput.Wasd(Reading.Neutral(),1)==0);
             var trigger=new TriggerField();
             Check(trigger.Current==-1 && trigger.Peak==-1 && trigger.Feed(0));
             Check(trigger.Feed(255) && trigger.Feed(0) && trigger.Current==0 && trigger.Peak==255 && trigger.Intermediate==-1);
@@ -327,9 +353,17 @@ namespace Ipega {
                 if(args[0]=="--test"){try{Tests();return 0;}catch{return 1;}}
                 if(args[0]=="--preview"){using(var r=new Reader(true))r.Preview();return 0;}
                 if(args[0]=="--check"){var d=new Device();d.Slot=d.Find();Reading s;return d.Read(out s)?0:2;}
-                return 3;
+                if(args[0]!="--xbox")return 3;
             }
-            using(var r=new Reader(false))Application.Run(r);return 0;
+            using(var instance=new System.Threading.Mutex(false, @"Local\IpegaPadReader")) {
+                bool acquired;
+                try { acquired=instance.WaitOne(0); }
+                catch(System.Threading.AbandonedMutexException) { acquired=true; }
+                if(!acquired)return 0;
+                try { using(var r=new Reader(false,args.Length>0))Application.Run(r); }
+                finally { instance.ReleaseMutex(); }
+            }
+            return 0;
         }
     }
 }
