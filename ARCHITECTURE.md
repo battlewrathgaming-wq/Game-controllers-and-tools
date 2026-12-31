@@ -2,6 +2,8 @@
 
 The working setup is a single Windows application, `iPega/PadReader.exe`. Start with [Setup and dependencies](SETUP.md). Pairing, driver installation, and HidHide configuration are local to each PC. A Git checkout carries the code and build instructions.
 
+For desktop setup, follow the [Desktop Maintainer handoff](DESKTOP-MAINTAINER.md) and complete its sign-off record.
+
 ## Data flow
 
 ```text
